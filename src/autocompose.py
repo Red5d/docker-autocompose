@@ -31,6 +31,16 @@ def build_service_networks(network_settings, default_networks):
         if aliases:
             network_values["aliases"] = aliases
 
+        # Only emit requested (static) addresses from IPAMConfig. The
+        # IPAddress field is the daemon-assigned address and is present
+        # for dynamically assigned addresses too, so pinning it would
+        # change behaviour for every container.
+        ipam_config = network_attributes.get("IPAMConfig") or {}
+        if ipam_config.get("IPv4Address"):
+            network_values["ipv4_address"] = ipam_config["IPv4Address"]
+        if ipam_config.get("IPv6Address"):
+            network_values["ipv6_address"] = ipam_config["IPv6Address"]
+
         custom_networks[network_name] = network_values
 
     if not custom_networks:
@@ -41,6 +51,14 @@ def build_service_networks(network_settings, default_networks):
         return custom_networks, set(custom_networks.keys())
 
     return sorted(custom_networks.keys()), set(custom_networks.keys())
+
+
+def format_stop_timeout(value):
+    # HostConfig.StopTimeout is a number of seconds. Compose wants a
+    # duration string for stop_grace_period.
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        return None
+    return f"{int(value)}s"
 
 
 def build_healthcheck(config):
@@ -235,6 +253,7 @@ def generate(cname, createvolumes=False):
     service_networks, attached_network_names = build_service_networks(network_settings, default_networks)
 
     values = {
+        "cap_add": cattrs.get("HostConfig", {}).get("CapAdd", None),
         "cap_drop": cattrs.get("HostConfig", {}).get("CapDrop", None),
         "cgroup_parent": cattrs.get("HostConfig", {}).get("CgroupParent", None),
         "container_name": cattrs.get("Name")[1:],
@@ -280,7 +299,10 @@ def generate(cname, createvolumes=False):
         "privileged": cattrs.get("HostConfig", {}).get("Privileged", None),
         "restart": cattrs.get("HostConfig", {}).get("RestartPolicy", {}).get("Name", None),
         "read_only": cattrs.get("HostConfig", {}).get("ReadonlyRootfs", None),
+        "shm_size": cattrs.get("HostConfig", {}).get("ShmSize", None),
         "stdin_open": cattrs.get("Config", {}).get("OpenStdin", None),
+        "stop_grace_period": format_stop_timeout(cattrs.get("HostConfig", {}).get("StopTimeout")),
+        "sysctls": cattrs.get("HostConfig", {}).get("Sysctls", None),
         "tty": cattrs.get("Config", {}).get("Tty", None),
     }
 

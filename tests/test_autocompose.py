@@ -45,10 +45,11 @@ class FakeDockerClient:
         self.networks = FakeNetworks(networks)
 
 
-def make_attrs(networks, healthcheck=None):
-    return {
+def make_attrs(networks, healthcheck=None, **host_config):
+    attrs = {
         "Name": "/svc",
         "HostConfig": {
+            "CapAdd": None,
             "CapDrop": None,
             "CgroupParent": None,
             "Dns": None,
@@ -57,6 +58,9 @@ def make_attrs(networks, healthcheck=None):
             "Links": None,
             "LogConfig": {"Type": None, "Config": None},
             "SecurityOpt": None,
+            "ShmSize": None,
+            "StopTimeout": None,
+            "Sysctls": None,
             "Ulimits": None,
             "VolumeDriver": None,
             "VolumesFrom": None,
@@ -85,6 +89,8 @@ def make_attrs(networks, healthcheck=None):
         "NetworkSettings": {"Networks": networks, "MacAddress": None},
         "Mounts": [],
     }
+    attrs["HostConfig"].update(host_config)
+    return attrs
 
 
 class GenerateTests(unittest.TestCase):
@@ -157,6 +163,62 @@ class GenerateTests(unittest.TestCase):
         self.assertEqual(cfile["svc"]["network_mode"], "bridge")
         self.assertNotIn("networks", cfile["svc"])
         self.assertIsNone(c_networks)
+
+    def test_preserves_static_ip_from_ipam_config(self):
+        attrs = make_attrs(
+            {
+                "custom_net": {
+                    "IPAMConfig": {"IPv4Address": "172.18.0.2", "IPv6Address": "fd00::2"},
+                    "IPAddress": "172.18.0.2",
+                }
+            }
+        )
+        fake_client = FakeDockerClient(attrs, networks=[("custom_net", False)])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, _, _ = autocompose.generate("svc")
+
+        self.assertEqual(
+            cfile["svc"]["networks"],
+            {"custom_net": {"ipv4_address": "172.18.0.2", "ipv6_address": "fd00::2"}},
+        )
+
+    def test_dynamically_assigned_ip_is_not_pinned(self):
+        attrs = make_attrs({"custom_net": {"IPAMConfig": None, "IPAddress": "172.18.0.5"}})
+        fake_client = FakeDockerClient(attrs, networks=[("custom_net", False)])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, _, _ = autocompose.generate("svc")
+
+        self.assertEqual(cfile["svc"]["networks"], ["custom_net"])
+
+    def test_serializes_host_config_fields(self):
+        attrs = make_attrs(
+            {"custom_net": {}},
+            CapAdd=["NET_ADMIN"],
+            ShmSize=536870912,
+            StopTimeout=120,
+            Sysctls={"net.ipv4.conf.all.rp_filter": "2"},
+        )
+        fake_client = FakeDockerClient(attrs, networks=[("custom_net", False)])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, _, _ = autocompose.generate("svc")
+
+        self.assertEqual(cfile["svc"]["cap_add"], ["NET_ADMIN"])
+        self.assertEqual(cfile["svc"]["shm_size"], 536870912)
+        self.assertEqual(cfile["svc"]["stop_grace_period"], "120s")
+        self.assertEqual(cfile["svc"]["sysctls"], {"net.ipv4.conf.all.rp_filter": "2"})
+
+    def test_omits_host_config_fields_when_unset(self):
+        attrs = make_attrs({"custom_net": {}}, StopTimeout=0)
+        fake_client = FakeDockerClient(attrs, networks=[("custom_net", False)])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, _, _ = autocompose.generate("svc")
+
+        for key in ("cap_add", "shm_size", "stop_grace_period", "sysctls"):
+            self.assertNotIn(key, cfile["svc"])
 
 
 if __name__ == "__main__":
