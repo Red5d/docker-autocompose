@@ -77,8 +77,12 @@ def shell_escape_string(input_string):
 
 def get_client(context=None):
     # docker-py 7.2+ honours the active CLI context in from_env(),
-    # and from_context() selects a named one explicitly.
+    # and from_context() selects a named one explicitly. Note that
+    # from_context() silently falls back to the default daemon when
+    # the name is unknown, so validate the name first.
     if context:
+        if docker.ContextAPI.get_context(context) is None:
+            raise ValueError(f"Docker context not found: {context}")
         return docker.from_context(context)
     return docker.from_env()
 

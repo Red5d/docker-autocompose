@@ -160,13 +160,23 @@ class GenerateTests(unittest.TestCase):
 
 
     def test_get_client_uses_from_context_when_named(self):
-        with patch("src.autocompose.docker.from_context", return_value="ctx-client") as mock_from_context, patch(
-            "src.autocompose.docker.from_env"
-        ) as mock_from_env:
+        with patch("src.autocompose.docker.ContextAPI.get_context", return_value=object()) as mock_get_context, patch(
+            "src.autocompose.docker.from_context", return_value="ctx-client"
+        ) as mock_from_context, patch("src.autocompose.docker.from_env") as mock_from_env:
             self.assertEqual(autocompose.get_client("desktop-linux"), "ctx-client")
 
+        mock_get_context.assert_called_once_with("desktop-linux")
         mock_from_context.assert_called_once_with("desktop-linux")
         mock_from_env.assert_not_called()
+
+    def test_get_client_rejects_unknown_context(self):
+        with patch("src.autocompose.docker.ContextAPI.get_context", return_value=None), patch(
+            "src.autocompose.docker.from_context"
+        ) as mock_from_context:
+            with self.assertRaises(ValueError):
+                autocompose.get_client("does-not-exist")
+
+        mock_from_context.assert_not_called()
 
     def test_get_client_uses_from_env_by_default(self):
         with patch("src.autocompose.docker.from_env", return_value="env-client") as mock_from_env, patch(
@@ -181,9 +191,9 @@ class GenerateTests(unittest.TestCase):
         attrs = make_attrs({"custom_net": {}})
         fake_client = FakeDockerClient(attrs, networks=[("custom_net", False)])
 
-        with patch("src.autocompose.docker.from_context", return_value=fake_client) as mock_from_context, patch(
-            "src.autocompose.docker.from_env"
-        ) as mock_from_env:
+        with patch("src.autocompose.docker.ContextAPI.get_context", return_value=object()), patch(
+            "src.autocompose.docker.from_context", return_value=fake_client
+        ) as mock_from_context, patch("src.autocompose.docker.from_env") as mock_from_env:
             cfile, _, _ = autocompose.generate("svc", context="desktop-linux")
 
         mock_from_context.assert_called_once_with("desktop-linux")
