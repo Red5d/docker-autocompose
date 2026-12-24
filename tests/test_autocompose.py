@@ -45,7 +45,7 @@ class FakeDockerClient:
         self.networks = FakeNetworks(networks)
 
 
-def make_attrs(networks, healthcheck=None, **host_config):
+def make_attrs(networks, healthcheck=None, mounts=None, **host_config):
     attrs = {
         "Name": "/svc",
         "HostConfig": {
@@ -88,7 +88,7 @@ def make_attrs(networks, healthcheck=None, **host_config):
             "StopTimeout": None,
         },
         "NetworkSettings": {"Networks": networks, "MacAddress": None},
-        "Mounts": [],
+        "Mounts": mounts or [],
     }
     attrs["HostConfig"].update(host_config)
     if "StopTimeout" in host_config:
@@ -264,6 +264,80 @@ class GenerateTests(unittest.TestCase):
         mock_from_context.assert_called_once_with("desktop-linux")
         mock_from_env.assert_not_called()
         self.assertEqual(cfile["svc"]["networks"], ["custom_net"])
+
+
+    def test_shared_bind_mount_uses_long_form(self):
+        attrs = make_attrs(
+            {"custom_net": {}},
+            mounts=[
+                {
+                    "Type": "bind",
+                    "Source": "/host/folder",
+                    "Destination": "/container/folder",
+                    "RW": True,
+                    "Propagation": "shared",
+                },
+                {
+                    "Type": "bind",
+                    "Source": "/host/ro",
+                    "Destination": "/container/ro",
+                    "RW": False,
+                    "Propagation": "rshared",
+                },
+            ],
+        )
+        fake_client = FakeDockerClient(attrs, networks=[("custom_net", False)])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, _, _ = autocompose.generate("svc")
+
+        self.assertEqual(
+            cfile["svc"]["volumes"],
+            [
+                {
+                    "type": "bind",
+                    "source": "/host/folder",
+                    "target": "/container/folder",
+                    "bind": {"propagation": "shared"},
+                },
+                {
+                    "type": "bind",
+                    "source": "/host/ro",
+                    "target": "/container/ro",
+                    "read_only": True,
+                    "bind": {"propagation": "rshared"},
+                },
+            ],
+        )
+
+    def test_private_and_unpropagated_bind_mounts_keep_short_form(self):
+        attrs = make_attrs(
+            {"custom_net": {}},
+            mounts=[
+                {
+                    "Type": "bind",
+                    "Source": "/host/private",
+                    "Destination": "/container/private",
+                    "RW": True,
+                    "Propagation": "private",
+                },
+                {
+                    "Type": "bind",
+                    "Source": "/host/plain",
+                    "Destination": "/container/plain",
+                    "RW": False,
+                },
+            ],
+        )
+        fake_client = FakeDockerClient(attrs, networks=[("custom_net", False)])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, _, _ = autocompose.generate("svc")
+
+        self.assertEqual(
+            cfile["svc"]["volumes"],
+            ["/host/plain:/container/plain:ro", "/host/private:/container/private"],
+        )
 
 
 if __name__ == "__main__":

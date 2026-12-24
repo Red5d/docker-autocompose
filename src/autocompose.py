@@ -373,8 +373,26 @@ def generate(cname, createvolumes=False, context=None):
                         "external": True
                     }  # to reuse an existing volume ... better to make that a choice? (cli argument)
             elif mount["Type"] == "bind":
-                mountpoints.append(mount["Source"] + ":" + destination)
-        values["volumes"] = sorted(mountpoints)
+                # Compose short syntax has no propagation option, so
+                # bind mounts with a non-default propagation mode need
+                # the long form (e.g. a `:shared` mount from #58).
+                propagation = mount.get("Propagation")
+                if propagation and propagation != "private":
+                    mount_entry = {
+                        "type": "bind",
+                        "source": mount["Source"],
+                        "target": mount["Destination"],
+                        "bind": {"propagation": propagation},
+                    }
+                    if not mount.get("RW", True):
+                        mount_entry["read_only"] = True
+                    mountpoints.append(mount_entry)
+                else:
+                    mountpoints.append(mount["Source"] + ":" + destination)
+        values["volumes"] = sorted(
+            mountpoints,
+            key=lambda item: item["source"] + ":" + item["target"] if isinstance(item, dict) else item,
+        )
     if len(volumes) == 0:
         volumes = None
     values["mounts"] = None  # remove this temporary data from the returned data
