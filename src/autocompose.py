@@ -54,8 +54,9 @@ def build_service_networks(network_settings, default_networks):
 
 
 def format_stop_timeout(value):
-    # HostConfig.StopTimeout is a number of seconds. Compose wants a
-    # duration string for stop_grace_period.
+    # StopTimeout is a number of seconds, reported under Config in
+    # docker inspect output. Compose wants a duration string for
+    # stop_grace_period.
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
         return None
     return f"{int(value)}s"
@@ -301,7 +302,9 @@ def generate(cname, createvolumes=False):
         "read_only": cattrs.get("HostConfig", {}).get("ReadonlyRootfs", None),
         "shm_size": cattrs.get("HostConfig", {}).get("ShmSize", None),
         "stdin_open": cattrs.get("Config", {}).get("OpenStdin", None),
-        "stop_grace_period": format_stop_timeout(cattrs.get("HostConfig", {}).get("StopTimeout")),
+        "stop_grace_period": format_stop_timeout(
+            cattrs.get("Config", {}).get("StopTimeout", cattrs.get("HostConfig", {}).get("StopTimeout"))
+        ),
         "sysctls": cattrs.get("HostConfig", {}).get("Sysctls", None),
         "tty": cattrs.get("Config", {}).get("Tty", None),
     }

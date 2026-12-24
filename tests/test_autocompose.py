@@ -85,11 +85,14 @@ def make_attrs(networks, healthcheck=None, **host_config):
             "Cmd": None,
             "ExposedPorts": {},
             "Healthcheck": healthcheck,
+            "StopTimeout": None,
         },
         "NetworkSettings": {"Networks": networks, "MacAddress": None},
         "Mounts": [],
     }
     attrs["HostConfig"].update(host_config)
+    if "StopTimeout" in host_config:
+        attrs["Config"]["StopTimeout"] = host_config["StopTimeout"]
     return attrs
 
 
