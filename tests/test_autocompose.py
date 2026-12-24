@@ -61,6 +61,7 @@ def make_attrs(networks, healthcheck=None, mounts=None, **host_config):
             "ShmSize": None,
             "StopTimeout": None,
             "Sysctls": None,
+            "Tmpfs": None,
             "Ulimits": None,
             "VolumeDriver": None,
             "VolumesFrom": None,
@@ -338,6 +339,57 @@ class GenerateTests(unittest.TestCase):
             cfile["svc"]["volumes"],
             ["/host/plain:/container/plain:ro", "/host/private:/container/private"],
         )
+
+
+    def test_tmpfs_from_host_config(self):
+        attrs = make_attrs(
+            {"custom_net": {}},
+            Tmpfs={"/tmp": "rw,size=100m,mode=1777", "/run": ""},
+        )
+        fake_client = FakeDockerClient(attrs, networks=[("custom_net", False)])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, _, _ = autocompose.generate("svc")
+
+        self.assertEqual(cfile["svc"]["tmpfs"], ["/run", "/tmp:rw,size=100m,mode=1777"])
+
+    def test_tmpfs_from_mounts(self):
+        attrs = make_attrs(
+            {"custom_net": {}},
+            mounts=[
+                {"Type": "tmpfs", "Destination": "/data", "RW": True},
+                {"Type": "volume", "Name": "data-vol", "Destination": "/vol", "RW": True},
+            ],
+        )
+        fake_client = FakeDockerClient(attrs, networks=[("custom_net", False)])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, _, _ = autocompose.generate("svc")
+
+        self.assertEqual(cfile["svc"]["tmpfs"], ["/data"])
+        self.assertEqual(cfile["svc"]["volumes"], ["data-vol:/vol"])
+
+    def test_tmpfs_deduplicated_across_sources(self):
+        attrs = make_attrs(
+            {"custom_net": {}},
+            mounts=[{"Type": "tmpfs", "Destination": "/tmp", "RW": True}],
+            Tmpfs={"/tmp": "rw,size=100m"},
+        )
+        fake_client = FakeDockerClient(attrs, networks=[("custom_net", False)])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, _, _ = autocompose.generate("svc")
+
+        self.assertEqual(cfile["svc"]["tmpfs"], ["/tmp:rw,size=100m"])
+
+    def test_no_tmpfs_when_unset(self):
+        attrs = make_attrs({"custom_net": {}})
+        fake_client = FakeDockerClient(attrs, networks=[("custom_net", False)])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, _, _ = autocompose.generate("svc")
+
+        self.assertNotIn("tmpfs", cfile["svc"])
 
 
 if __name__ == "__main__":

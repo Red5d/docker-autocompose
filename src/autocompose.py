@@ -395,6 +395,20 @@ def generate(cname, createvolumes=False, context=None):
         )
     if len(volumes) == 0:
         volumes = None
+
+    # tmpfs mounts are reported in two places depending on how they
+    # were created: --tmpfs lands in HostConfig.Tmpfs (and not in
+    # Mounts at all), while --mount type=tmpfs appears in Mounts.
+    # Emit both as compose `tmpfs` entries, deduplicated by target.
+    tmpfs_entries = {}
+    for path, options in (cattrs.get("HostConfig", {}).get("Tmpfs") or {}).items():
+        tmpfs_entries[path] = f"{path}:{options}" if options else path
+    for mount in values.get("mounts") or []:
+        if mount.get("Type") == "tmpfs" and mount["Destination"] not in tmpfs_entries:
+            tmpfs_entries[mount["Destination"]] = mount["Destination"]
+    if tmpfs_entries:
+        values["tmpfs"] = sorted(tmpfs_entries.values())
+
     values["mounts"] = None  # remove this temporary data from the returned data
 
     # Check for command and add it if present.
