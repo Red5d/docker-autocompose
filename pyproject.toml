@@ -31,7 +31,7 @@ packages = [
 # see https://python-poetry.org/docs/dependency-specification/ for version specifiers
 python = ">=3.8"
 pyaml = "~24.9.0"
-docker = "~7.1.0"
+docker = "~7.2.0"
 
 [tool.poetry.scripts]
 autocompose = "src.autocompose:main"

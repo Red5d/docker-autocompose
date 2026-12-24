@@ -31,6 +31,16 @@ def build_service_networks(network_settings, default_networks):
         if aliases:
             network_values["aliases"] = aliases
 
+        # Only emit requested (static) addresses from IPAMConfig. The
+        # IPAddress field is the daemon-assigned address and is present
+        # for dynamically assigned addresses too, so pinning it would
+        # change behaviour for every container.
+        ipam_config = network_attributes.get("IPAMConfig") or {}
+        if ipam_config.get("IPv4Address"):
+            network_values["ipv4_address"] = ipam_config["IPv4Address"]
+        if ipam_config.get("IPv6Address"):
+            network_values["ipv6_address"] = ipam_config["IPv6Address"]
+
         custom_networks[network_name] = network_values
 
     if not custom_networks:
@@ -41,6 +51,15 @@ def build_service_networks(network_settings, default_networks):
         return custom_networks, set(custom_networks.keys())
 
     return sorted(custom_networks.keys()), set(custom_networks.keys())
+
+
+def format_stop_timeout(value):
+    # StopTimeout is a number of seconds, reported under Config in
+    # docker inspect output. Compose wants a duration string for
+    # stop_grace_period.
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        return None
+    return f"{int(value)}s"
 
 
 def build_healthcheck(config):
@@ -75,21 +94,33 @@ def shell_escape_string(input_string):
     return replaced_string
 
 
-def list_container_names():
-    c = docker.from_env()
+def get_client(context=None):
+    # docker-py 7.2+ honours the active CLI context in from_env(),
+    # and from_context() selects a named one explicitly. Note that
+    # from_context() silently falls back to the default daemon when
+    # the name is unknown, so validate the name first.
+    if context:
+        if docker.ContextAPI.get_context(context) is None:
+            raise ValueError(f"Docker context not found: {context}")
+        return docker.from_context(context)
+    return docker.from_env()
+
+
+def list_container_names(context=None):
+    c = get_client(context)
     return [container.name for container in c.containers.list(all=True)]
 
 
-def list_network_names():
-    c = docker.from_env()
+def list_network_names(context=None):
+    c = get_client(context)
     return [network.name for network in c.networks.list()]
 
 
-def generate_network_info():
+def generate_network_info(context=None):
     networks = {}
 
-    for network_name in list_network_names():
-        connection = docker.from_env()
+    for network_name in list_network_names(context):
+        connection = get_client(context)
         network_attributes = connection.networks.get(network_name).attrs
 
         values = {
@@ -153,12 +184,18 @@ def main():
         action="store_true",
         help="Use plain (non-quoted) strings where possible",
     )
+    parser.add_argument(
+        "--context",
+        type=str,
+        default=None,
+        help="Docker context to use (default: the active context, as resolved by the Docker CLI)",
+    )
     args = parser.parse_args()
 
     container_names = args.cnames
 
     if args.all:
-        container_names.extend(list_container_names())
+        container_names.extend(list_container_names(args.context))
 
     if args.filter:
         cfilter = re.compile(args.filter)
@@ -170,7 +207,7 @@ def main():
     containers = {}
 
     for cname in container_names:
-        cfile, c_networks, c_volumes = generate(cname, createvolumes=args.createvolumes)
+        cfile, c_networks, c_volumes = generate(cname, createvolumes=args.createvolumes, context=args.context)
 
         struct.update(cfile)
 
@@ -186,7 +223,7 @@ def main():
         volumes = None
 
     if args.all:
-        host_networks = generate_network_info()
+        host_networks = generate_network_info(args.context)
         networks = host_networks
 
     render(struct, args, networks, volumes)
@@ -213,8 +250,8 @@ def render(struct, args, networks, volumes):
         pyaml.p(OrderedDict(ans), **dump_kwargs)
 
 
-def generate(cname, createvolumes=False):
-    c = docker.from_env()
+def generate(cname, createvolumes=False, context=None):
+    c = get_client(context)
 
     try:
         cid = [x.short_id for x in c.containers.list(all=True) if cname == x.name or x.short_id in cname][0]
@@ -235,6 +272,7 @@ def generate(cname, createvolumes=False):
     service_networks, attached_network_names = build_service_networks(network_settings, default_networks)
 
     values = {
+        "cap_add": cattrs.get("HostConfig", {}).get("CapAdd", None),
         "cap_drop": cattrs.get("HostConfig", {}).get("CapDrop", None),
         "cgroup_parent": cattrs.get("HostConfig", {}).get("CgroupParent", None),
         "container_name": cattrs.get("Name")[1:],
@@ -280,7 +318,12 @@ def generate(cname, createvolumes=False):
         "privileged": cattrs.get("HostConfig", {}).get("Privileged", None),
         "restart": cattrs.get("HostConfig", {}).get("RestartPolicy", {}).get("Name", None),
         "read_only": cattrs.get("HostConfig", {}).get("ReadonlyRootfs", None),
+        "shm_size": cattrs.get("HostConfig", {}).get("ShmSize", None),
         "stdin_open": cattrs.get("Config", {}).get("OpenStdin", None),
+        "stop_grace_period": format_stop_timeout(
+            cattrs.get("Config", {}).get("StopTimeout", cattrs.get("HostConfig", {}).get("StopTimeout"))
+        ),
+        "sysctls": cattrs.get("HostConfig", {}).get("Sysctls", None),
         "tty": cattrs.get("Config", {}).get("Tty", None),
     }
 

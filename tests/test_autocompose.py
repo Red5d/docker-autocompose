@@ -45,10 +45,11 @@ class FakeDockerClient:
         self.networks = FakeNetworks(networks)
 
 
-def make_attrs(networks, healthcheck=None, mounts=None):
-    return {
+def make_attrs(networks, healthcheck=None, mounts=None, **host_config):
+    attrs = {
         "Name": "/svc",
         "HostConfig": {
+            "CapAdd": None,
             "CapDrop": None,
             "CgroupParent": None,
             "Dns": None,
@@ -57,6 +58,9 @@ def make_attrs(networks, healthcheck=None, mounts=None):
             "Links": None,
             "LogConfig": {"Type": None, "Config": None},
             "SecurityOpt": None,
+            "ShmSize": None,
+            "StopTimeout": None,
+            "Sysctls": None,
             "Ulimits": None,
             "VolumeDriver": None,
             "VolumesFrom": None,
@@ -81,10 +85,15 @@ def make_attrs(networks, healthcheck=None, mounts=None):
             "Cmd": None,
             "ExposedPorts": {},
             "Healthcheck": healthcheck,
+            "StopTimeout": None,
         },
         "NetworkSettings": {"Networks": networks, "MacAddress": None},
         "Mounts": mounts or [],
     }
+    attrs["HostConfig"].update(host_config)
+    if "StopTimeout" in host_config:
+        attrs["Config"]["StopTimeout"] = host_config["StopTimeout"]
+    return attrs
 
 
 class GenerateTests(unittest.TestCase):
@@ -157,6 +166,104 @@ class GenerateTests(unittest.TestCase):
         self.assertEqual(cfile["svc"]["network_mode"], "bridge")
         self.assertNotIn("networks", cfile["svc"])
         self.assertIsNone(c_networks)
+
+    def test_preserves_static_ip_from_ipam_config(self):
+        attrs = make_attrs(
+            {
+                "custom_net": {
+                    "IPAMConfig": {"IPv4Address": "172.18.0.2", "IPv6Address": "fd00::2"},
+                    "IPAddress": "172.18.0.2",
+                }
+            }
+        )
+        fake_client = FakeDockerClient(attrs, networks=[("custom_net", False)])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, _, _ = autocompose.generate("svc")
+
+        self.assertEqual(
+            cfile["svc"]["networks"],
+            {"custom_net": {"ipv4_address": "172.18.0.2", "ipv6_address": "fd00::2"}},
+        )
+
+    def test_dynamically_assigned_ip_is_not_pinned(self):
+        attrs = make_attrs({"custom_net": {"IPAMConfig": None, "IPAddress": "172.18.0.5"}})
+        fake_client = FakeDockerClient(attrs, networks=[("custom_net", False)])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, _, _ = autocompose.generate("svc")
+
+        self.assertEqual(cfile["svc"]["networks"], ["custom_net"])
+
+    def test_serializes_host_config_fields(self):
+        attrs = make_attrs(
+            {"custom_net": {}},
+            CapAdd=["NET_ADMIN"],
+            ShmSize=536870912,
+            StopTimeout=120,
+            Sysctls={"net.ipv4.conf.all.rp_filter": "2"},
+        )
+        fake_client = FakeDockerClient(attrs, networks=[("custom_net", False)])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, _, _ = autocompose.generate("svc")
+
+        self.assertEqual(cfile["svc"]["cap_add"], ["NET_ADMIN"])
+        self.assertEqual(cfile["svc"]["shm_size"], 536870912)
+        self.assertEqual(cfile["svc"]["stop_grace_period"], "120s")
+        self.assertEqual(cfile["svc"]["sysctls"], {"net.ipv4.conf.all.rp_filter": "2"})
+
+    def test_omits_host_config_fields_when_unset(self):
+        attrs = make_attrs({"custom_net": {}}, StopTimeout=0)
+        fake_client = FakeDockerClient(attrs, networks=[("custom_net", False)])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, _, _ = autocompose.generate("svc")
+
+        for key in ("cap_add", "shm_size", "stop_grace_period", "sysctls"):
+            self.assertNotIn(key, cfile["svc"])
+
+
+    def test_get_client_uses_from_context_when_named(self):
+        with patch("src.autocompose.docker.ContextAPI.get_context", return_value=object()) as mock_get_context, patch(
+            "src.autocompose.docker.from_context", return_value="ctx-client"
+        ) as mock_from_context, patch("src.autocompose.docker.from_env") as mock_from_env:
+            self.assertEqual(autocompose.get_client("desktop-linux"), "ctx-client")
+
+        mock_get_context.assert_called_once_with("desktop-linux")
+        mock_from_context.assert_called_once_with("desktop-linux")
+        mock_from_env.assert_not_called()
+
+    def test_get_client_rejects_unknown_context(self):
+        with patch("src.autocompose.docker.ContextAPI.get_context", return_value=None), patch(
+            "src.autocompose.docker.from_context"
+        ) as mock_from_context:
+            with self.assertRaises(ValueError):
+                autocompose.get_client("does-not-exist")
+
+        mock_from_context.assert_not_called()
+
+    def test_get_client_uses_from_env_by_default(self):
+        with patch("src.autocompose.docker.from_env", return_value="env-client") as mock_from_env, patch(
+            "src.autocompose.docker.from_context"
+        ) as mock_from_context:
+            self.assertEqual(autocompose.get_client(), "env-client")
+
+        mock_from_env.assert_called_once_with()
+        mock_from_context.assert_not_called()
+
+    def test_generate_uses_named_context(self):
+        attrs = make_attrs({"custom_net": {}})
+        fake_client = FakeDockerClient(attrs, networks=[("custom_net", False)])
+
+        with patch("src.autocompose.docker.ContextAPI.get_context", return_value=object()), patch(
+            "src.autocompose.docker.from_context", return_value=fake_client
+        ) as mock_from_context, patch("src.autocompose.docker.from_env") as mock_from_env:
+            cfile, _, _ = autocompose.generate("svc", context="desktop-linux")
+
+        mock_from_context.assert_called_once_with("desktop-linux")
+        mock_from_env.assert_not_called()
+        self.assertEqual(cfile["svc"]["networks"], ["custom_net"])
 
 
     def test_shared_bind_mount_uses_long_form(self):
