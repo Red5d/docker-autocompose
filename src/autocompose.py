@@ -75,21 +75,29 @@ def shell_escape_string(input_string):
     return replaced_string
 
 
-def list_container_names():
-    c = docker.from_env()
+def get_client(context=None):
+    # docker-py 7.2+ honours the active CLI context in from_env(),
+    # and from_context() selects a named one explicitly.
+    if context:
+        return docker.from_context(context)
+    return docker.from_env()
+
+
+def list_container_names(context=None):
+    c = get_client(context)
     return [container.name for container in c.containers.list(all=True)]
 
 
-def list_network_names():
-    c = docker.from_env()
+def list_network_names(context=None):
+    c = get_client(context)
     return [network.name for network in c.networks.list()]
 
 
-def generate_network_info():
+def generate_network_info(context=None):
     networks = {}
 
-    for network_name in list_network_names():
-        connection = docker.from_env()
+    for network_name in list_network_names(context):
+        connection = get_client(context)
         network_attributes = connection.networks.get(network_name).attrs
 
         values = {
@@ -153,12 +161,18 @@ def main():
         action="store_true",
         help="Use plain (non-quoted) strings where possible",
     )
+    parser.add_argument(
+        "--context",
+        type=str,
+        default=None,
+        help="Docker context to use (default: the active context, as resolved by the Docker CLI)",
+    )
     args = parser.parse_args()
 
     container_names = args.cnames
 
     if args.all:
-        container_names.extend(list_container_names())
+        container_names.extend(list_container_names(args.context))
 
     if args.filter:
         cfilter = re.compile(args.filter)
@@ -170,7 +184,7 @@ def main():
     containers = {}
 
     for cname in container_names:
-        cfile, c_networks, c_volumes = generate(cname, createvolumes=args.createvolumes)
+        cfile, c_networks, c_volumes = generate(cname, createvolumes=args.createvolumes, context=args.context)
 
         struct.update(cfile)
 
@@ -186,7 +200,7 @@ def main():
         volumes = None
 
     if args.all:
-        host_networks = generate_network_info()
+        host_networks = generate_network_info(args.context)
         networks = host_networks
 
     render(struct, args, networks, volumes)
@@ -213,8 +227,8 @@ def render(struct, args, networks, volumes):
         pyaml.p(OrderedDict(ans), **dump_kwargs)
 
 
-def generate(cname, createvolumes=False):
-    c = docker.from_env()
+def generate(cname, createvolumes=False, context=None):
+    c = get_client(context)
 
     try:
         cid = [x.short_id for x in c.containers.list(all=True) if cname == x.name or x.short_id in cname][0]
