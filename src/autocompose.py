@@ -8,8 +8,43 @@ from collections import OrderedDict
 
 import docker
 import pyaml
+import yaml
 
 pyaml.add_representer(bool,lambda s,o: s.represent_scalar('tag:yaml.org,2002:bool',['false','true'][o]))
+
+# Scalars that a YAML 1.2 parser (such as the go-yaml parser used by
+# `docker compose`) resolves to null, bool, int or float. PyYAML's resolver
+# targets YAML 1.1 and leaves some of these (for example exponent floats like
+# `1e3` or `0o` octal ints) unquoted, which makes docker compose reject
+# entrypoint/command items with "must be a string" (issue #45).
+YAML12_NON_STRING_RE = re.compile(
+    r"^(?:"
+    r"~|null|Null|NULL|"
+    r"true|True|TRUE|false|False|FALSE|"
+    r"[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+|"
+    r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|"
+    r"[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)"
+    r")$"
+)
+
+
+def represent_str(dumper, data):
+    """Force quoting when a plain string would be retyped by a YAML 1.2 parser."""
+    style = getattr(dumper, "pyaml_string_val_style", None)
+    if not style:
+        if "\n" in data[:-1]:
+            style = "literal"
+            for line in data.splitlines():
+                if len(line) > dumper.best_width:
+                    break
+            else:
+                style = "|"
+        elif YAML12_NON_STRING_RE.match(data):
+            style = '"'
+    return yaml.representer.ScalarNode("tag:yaml.org,2002:str", data, style=style)
+
+
+pyaml.add_representer(str, represent_str)
 IGNORE_VALUES = [None, "", [], "null", {}, "default", 0, ",", "no"]
 
 

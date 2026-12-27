@@ -1,5 +1,10 @@
+import io
 import unittest
+from contextlib import redirect_stdout
+from types import SimpleNamespace
 from unittest.mock import patch
+
+import yaml
 
 from src import autocompose
 
@@ -390,6 +395,51 @@ class GenerateTests(unittest.TestCase):
             cfile, _, _ = autocompose.generate("svc")
 
         self.assertNotIn("tmpfs", cfile["svc"])
+
+
+class RenderTests(unittest.TestCase):
+    def render_to_string(self, struct, version=3, plain=False):
+        args = SimpleNamespace(version=version, plain=plain)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            autocompose.render(struct, args, None, None)
+        return out.getvalue()
+
+    def test_entrypoint_and_command_numeric_values_render_as_strings(self):
+        attrs = make_attrs({"bridge": {}})
+        attrs["Config"]["Entrypoint"] = ["memcached", "-m", "256"]
+        attrs["Config"]["Cmd"] = ["sleep", "1e3"]
+        fake_client = FakeDockerClient(attrs, networks=[("bridge", False)])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, c_networks, c_volumes = autocompose.generate("svc")
+
+        rendered = self.render_to_string(cfile, version=3, plain=False)
+        parsed = yaml.safe_load(rendered)
+        entrypoint = parsed["services"]["svc"]["entrypoint"]
+        command = parsed["services"]["svc"]["command"]
+
+        self.assertEqual(entrypoint, ["memcached", "-m", "256"])
+        self.assertEqual(command, ["sleep", "1e3"])
+        self.assertTrue(all(isinstance(item, str) for item in entrypoint + command))
+        self.assertIn('"256"', rendered)
+        self.assertIn('"1e3"', rendered)
+
+    def test_plain_mode_quotes_yaml12_numeric_strings(self):
+        struct = {"svc": {"entrypoint": ["memcached", "-m", "256", "1e3", "0o17"]}}
+
+        rendered = self.render_to_string(struct, version=3, plain=True)
+
+        self.assertIn('"1e3"', rendered)
+        self.assertIn('"0o17"', rendered)
+        self.assertIn("- memcached", rendered)
+
+    def test_version1_quotes_yaml12_numeric_strings(self):
+        struct = {"svc": {"entrypoint": ["sleep", "1e3"]}}
+
+        rendered = self.render_to_string(struct, version=1)
+
+        self.assertIn('"1e3"', rendered)
 
 
 if __name__ == "__main__":
