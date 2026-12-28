@@ -162,6 +162,45 @@ class GenerateTests(unittest.TestCase):
             {"custom_net": {"external": False, "name": "custom_net"}},
         )
 
+    def generate_ports(self, port_bindings):
+        attrs = make_attrs({"bridge": {}}, PortBindings=port_bindings)
+        attrs["Config"]["ExposedPorts"] = {"80/tcp": {}}
+        fake_client = FakeDockerClient(attrs, networks=[])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, _, _ = autocompose.generate("svc")
+
+        return cfile["svc"].get("ports"), cfile["svc"].get("expose")
+
+    def test_keeps_every_binding_of_a_port(self):
+        ports, expose = self.generate_ports(
+            {
+                "80/tcp": [
+                    {"HostIp": "", "HostPort": "8080"},
+                    {"HostIp": "127.0.0.1", "HostPort": "8081"},
+                ],
+                "53/udp": [{"HostIp": "", "HostPort": ""}],
+            }
+        )
+
+        self.assertEqual(ports, ["8080:80/tcp", "127.0.0.1:8081:80/tcp", ":53/udp"])
+        self.assertIsNone(expose)
+
+    def test_puts_ipv6_host_addresses_in_brackets(self):
+        ports, _ = self.generate_ports({"80/tcp": [{"HostIp": "::1", "HostPort": "8080"}]})
+
+        self.assertEqual(ports, ["[::1]:8080:80/tcp"])
+
+    def test_port_without_binding_does_not_drop_the_others(self):
+        ports, _ = self.generate_ports({"81/tcp": None, "80/tcp": [{"HostIp": "", "HostPort": "8080"}]})
+
+        self.assertEqual(ports, ["8080:80/tcp"])
+
+    def test_exposes_ports_when_nothing_is_bound(self):
+        for port_bindings in ({}, None):
+            with self.subTest(port_bindings=port_bindings):
+                self.assertEqual(self.generate_ports(port_bindings), (None, ["80/tcp"]))
+
     def test_default_network_still_uses_network_mode(self):
         attrs = make_attrs({"bridge": {}})
         fake_client = FakeDockerClient(attrs, networks=[("bridge", False)])
