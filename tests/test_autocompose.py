@@ -162,6 +162,24 @@ class GenerateTests(unittest.TestCase):
             {"custom_net": {"external": False, "name": "custom_net"}},
         )
 
+    def test_exports_ulimits_as_mapping(self):
+        attrs = make_attrs(
+            {"bridge": {}},
+            Ulimits=[
+                {"Name": "nofile", "Hard": 65535, "Soft": 1024},
+                {"Name": "core", "Hard": 0, "Soft": 0},
+            ],
+        )
+        fake_client = FakeDockerClient(attrs, networks=[])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, _, _ = autocompose.generate("svc")
+
+        self.assertEqual(
+            cfile["svc"]["ulimits"],
+            {"nofile": {"soft": 1024, "hard": 65535}, "core": {"soft": 0, "hard": 0}},
+        )
+
     def test_default_network_still_uses_network_mode(self):
         attrs = make_attrs({"bridge": {}})
         fake_client = FakeDockerClient(attrs, networks=[("bridge", False)])

@@ -97,6 +97,14 @@ def format_stop_timeout(value):
     return f"{int(value)}s"
 
 
+def build_ulimits(ulimits):
+    # docker inspect reports a list, compose wants a mapping by name.
+    return {
+        ulimit["Name"]: {"soft": ulimit["Soft"], "hard": ulimit["Hard"]}
+        for ulimit in ulimits or []
+    }
+
+
 def build_healthcheck(config):
     healthcheck = config.get("Healthcheck")
     if not isinstance(healthcheck, dict):
@@ -328,7 +336,7 @@ def generate(cname, createvolumes=False, context=None):
         "networks": service_networks,
         "healthcheck": build_healthcheck(cattrs.get("Config", {})),
         "security_opt": cattrs.get("HostConfig", {}).get("SecurityOpt"),
-        "ulimits": cattrs.get("HostConfig", {}).get("Ulimits"),
+        "ulimits": build_ulimits(cattrs.get("HostConfig", {}).get("Ulimits")),
         # the line below would not handle type bind
         #        'volumes': [f'{m["Name"]}:{m["Destination"]}' for m in cattrs.get('Mounts'] if m['Type'] == 'volume'],
         "mounts": cattrs.get("Mounts"),  # this could be moved outside of the dict. will only use it for generate
