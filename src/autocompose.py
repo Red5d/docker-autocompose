@@ -129,6 +129,13 @@ def shell_escape_string(input_string):
     return replaced_string
 
 
+def shell_escape_command(command):
+    # Compose would replace $VAR in these too, with the value on the machine it runs on.
+    if isinstance(command, list):
+        return [shell_escape_string(part) for part in command]
+    return shell_escape_string(command)
+
+
 def get_client(context=None):
     # docker-py 7.2+ honours the active CLI context in from_env(),
     # and from_context() selects a named one explicitly. Note that
@@ -476,13 +483,19 @@ def generate(cname, createvolumes=False, context=None):
         # No ports exposed/bound. Continue without them.
         ports = None
     
-    # fixup strings in labels and env
+    # fixup strings in labels, env and commands
     if values["labels"] is not None:
         for label_key, label_value in values["labels"].items():
             values["labels"][label_key] = shell_escape_string(label_value)
     if values["environment"] is not None:
         for idx, env_variable in enumerate(values["environment"]):
             values["environment"][idx] = shell_escape_string(env_variable)
+
+    for key in ("entrypoint", "command"):
+        if values.get(key):
+            values[key] = shell_escape_command(values[key])
+    if values["healthcheck"] and values["healthcheck"].get("test"):
+        values["healthcheck"]["test"] = shell_escape_command(values["healthcheck"]["test"])
 
     # Iterate through values to finish building yaml dict.
     for key in values:
