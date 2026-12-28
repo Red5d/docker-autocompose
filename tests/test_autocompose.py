@@ -149,6 +149,22 @@ class GenerateTests(unittest.TestCase):
             },
         )
 
+    def test_escapes_dollar_signs_in_commands(self):
+        attrs = make_attrs(
+            {"bridge": {}},
+            healthcheck={"Test": ["CMD-SHELL", 'test -n "$(pidof app)"']},
+        )
+        attrs["Config"]["Entrypoint"] = ["/bin/sh", "-c"]
+        attrs["Config"]["Cmd"] = ["echo $HOME ${PORT:-80} && exec app"]
+        fake_client = FakeDockerClient(attrs, networks=[])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, _, _ = autocompose.generate("svc")
+
+        self.assertEqual(cfile["svc"]["entrypoint"], ["/bin/sh", "-c"])
+        self.assertEqual(cfile["svc"]["command"], ["echo $$HOME $${PORT:-80} && exec app"])
+        self.assertEqual(cfile["svc"]["healthcheck"]["test"], ["CMD-SHELL", 'test -n "$$(pidof app)"'])
+
     def test_simple_custom_network_uses_list_form(self):
         attrs = make_attrs({"custom_net": {}})
         fake_client = FakeDockerClient(attrs, networks=[("custom_net", True)])
