@@ -97,6 +97,21 @@ def format_stop_timeout(value):
     return f"{int(value)}s"
 
 
+def format_port_bindings(port_bindings):
+    ports = []
+
+    for container_port, bindings in (port_bindings or {}).items():
+        # A port can be bound more than once, e.g. `-p 8080:80 -p 8081:80`.
+        for binding in bindings or []:
+            host_ip = binding.get("HostIp") or ""
+            port = f"{binding.get('HostPort') or ''}:{container_port}"
+            if ":" in host_ip:
+                host_ip = f"[{host_ip}]"
+            ports.append(f"{host_ip}:{port}" if host_ip else port)
+
+    return ports
+
+
 def build_healthcheck(config):
     healthcheck = config.get("Healthcheck")
     if not isinstance(healthcheck, dict):
@@ -451,31 +466,13 @@ def generate(cname, createvolumes=False, context=None):
         values["command"] = cattrs.get("Config", {}).get("Cmd")
 
     # Check for exposed/bound ports and add them if needed.
-    try:
-        expose_value = list(cattrs.get("Config", {}).get("ExposedPorts", {}).keys())
-        ports_value = [
-            cattrs.get("HostConfig", {}).get("PortBindings", {})[key][0]["HostIp"]
-            + ":"
-            + cattrs.get("HostConfig", {}).get("PortBindings", {})[key][0]["HostPort"]
-            + ":"
-            + key
-            for key in cattrs.get("HostConfig", {}).get("PortBindings")
-        ]
+    # If bound ports found, don't use the 'expose' value.
+    ports_value = format_port_bindings(cattrs.get("HostConfig", {}).get("PortBindings"))
+    if ports_value:
+        values["ports"] = ports_value
+    else:
+        values["expose"] = list(cattrs.get("Config", {}).get("ExposedPorts") or {})
 
-        # If bound ports found, don't use the 'expose' value.
-        if ports_value not in IGNORE_VALUES:
-            for index, port in enumerate(ports_value):
-                if port[0] == ":":
-                    ports_value[index] = port[1:]
-
-            values["ports"] = ports_value
-        else:
-            values["expose"] = expose_value
-
-    except (KeyError, TypeError):
-        # No ports exposed/bound. Continue without them.
-        ports = None
-    
     # fixup strings in labels and env
     if values["labels"] is not None:
         for label_key, label_value in values["labels"].items():
