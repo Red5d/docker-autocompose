@@ -418,10 +418,9 @@ def generate(cname, createvolumes=False, context=None):
                 destination = destination + ":ro"
             if mount["Type"] == "volume":
                 mountpoints.append(mount["Name"] + ":" + destination)
-                if not createvolumes:
-                    volumes[mount["Name"]] = {
-                        "external": True
-                    }  # to reuse an existing volume ... better to make that a choice? (cli argument)
+                # Reuse the existing volume, or with --createvolumes let compose
+                # create one. Either way it must be declared.
+                volumes[mount["Name"]] = {} if createvolumes else {"external": True}
             elif mount["Type"] == "bind":
                 # Compose short syntax has no propagation option, so
                 # bind mounts with a non-default propagation mode need
