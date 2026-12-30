@@ -207,6 +207,21 @@ class GenerateTests(unittest.TestCase):
         self.assertNotIn("networks", cfile["svc"])
         self.assertIsNone(c_networks)
 
+    def test_declares_named_volumes(self):
+        attrs = make_attrs(
+            {"bridge": {}},
+            mounts=[{"Type": "volume", "Name": "data", "Destination": "/data", "RW": True}],
+        )
+        fake_client = FakeDockerClient(attrs, networks=[])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            _, _, reused = autocompose.generate("svc")
+            cfile, _, created = autocompose.generate("svc", createvolumes=True)
+
+        self.assertEqual(cfile["svc"]["volumes"], ["data:/data"])
+        self.assertEqual(reused, {"data": {"external": True}})
+        self.assertEqual(created, {"data": {}})
+
     def test_preserves_static_ip_from_ipam_config(self):
         attrs = make_attrs(
             {
