@@ -144,6 +144,15 @@ def shell_escape_command(command):
     return shell_escape_string(command)
 
 
+def use_service_network_modes(services):
+    # If the other container is in the same file, refer to its service, so
+    # that compose starts it first.
+    for service in services.values():
+        kind, _, name = service.get("network_mode", "").partition(":")
+        if kind == "container" and name in services:
+            service["network_mode"] = "service:" + name
+
+
 def get_client(context=None):
     # docker-py 7.2+ honours the active CLI context in from_env(),
     # and from_context() selects a named one explicitly. Note that
@@ -265,6 +274,8 @@ def main():
             networks.update(c_networks)
         if not c_volumes == None:
             volumes.update(c_volumes)
+
+    use_service_network_modes(struct)
 
     # moving the networks = None statements outside of the for loop. Otherwise any container could reset it.
     if len(networks) == 0:
@@ -490,6 +501,19 @@ def generate(cname, createvolumes=False, context=None):
         # No ports exposed/bound. Continue without them.
         ports = None
     
+    # A container that shares another one's network (e.g. behind a VPN) has no
+    # networks of its own, only HostConfig.NetworkMode.
+    network_mode = cattrs.get("HostConfig", {}).get("NetworkMode") or ""
+    if network_mode.startswith("container:"):
+        target = network_mode[len("container:"):]
+        try:
+            target = c.containers.get(target).attrs["Name"][1:]
+        except docker.errors.NotFound:
+            pass
+        values["network_mode"] = "container:" + target
+        # Docker rejects these together with a shared network.
+        values["hostname"] = values["mac_address"] = values["expose"] = None
+
     # fixup strings in labels, env and commands
     if values["labels"] is not None:
         for label_key, label_value in values["labels"].items():

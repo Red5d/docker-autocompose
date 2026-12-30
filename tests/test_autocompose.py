@@ -207,6 +207,34 @@ class GenerateTests(unittest.TestCase):
         self.assertNotIn("networks", cfile["svc"])
         self.assertIsNone(c_networks)
 
+    def test_preserves_network_shared_with_another_container(self):
+        attrs = make_attrs({}, NetworkMode="container:0123abc")
+        attrs["Config"]["Hostname"] = "4567def"
+        attrs["Config"]["ExposedPorts"] = {"80/tcp": {}}
+        vpn = make_attrs({"bridge": {}})
+        vpn["Name"] = "/vpn"
+        fake_client = FakeDockerClient(attrs, networks=[])
+        fake_client.containers.get = lambda cid: FakeContainerWithAttrs(vpn if cid == "0123abc" else attrs)
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, _, _ = autocompose.generate("svc")
+
+        self.assertEqual(cfile["svc"]["network_mode"], "container:vpn")
+        for key in ("hostname", "expose"):
+            self.assertNotIn(key, cfile["svc"])
+
+    def test_refers_to_service_when_both_containers_are_exported(self):
+        services = {
+            "vpn": {},
+            "app": {"network_mode": "container:vpn"},
+            "other": {"network_mode": "container:elsewhere"},
+        }
+
+        autocompose.use_service_network_modes(services)
+
+        self.assertEqual(services["app"]["network_mode"], "service:vpn")
+        self.assertEqual(services["other"]["network_mode"], "container:elsewhere")
+
     def test_preserves_static_ip_from_ipam_config(self):
         attrs = make_attrs(
             {
