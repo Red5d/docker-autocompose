@@ -215,6 +215,21 @@ class GenerateTests(unittest.TestCase):
 
                 self.assertEqual(cfile["svc"].get("restart"), expected)
 
+    def test_exports_memory_limit(self):
+        cases = [
+            (536870912, {"resources": {"limits": {"memory": "536870912b"}}}),
+            (0, None),
+        ]
+        for memory, expected in cases:
+            with self.subTest(memory=memory):
+                attrs = make_attrs({"bridge": {}}, Memory=memory)
+                fake_client = FakeDockerClient(attrs, networks=[])
+
+                with patch("src.autocompose.docker.from_env", return_value=fake_client):
+                    cfile, _, _ = autocompose.generate("svc")
+
+                self.assertEqual(cfile["svc"].get("deploy"), expected)
+
     def test_default_network_still_uses_network_mode(self):
         attrs = make_attrs({"bridge": {}})
         fake_client = FakeDockerClient(attrs, networks=[("bridge", False)])
