@@ -114,6 +114,15 @@ def build_ulimits(ulimits):
     }
 
 
+def build_deploy(host_config):
+    # docker inspect reports bytes, and 0 when there is no limit. The
+    # deploy form is valid in both `docker compose` and version 3 files.
+    memory = host_config.get("Memory")
+    if not memory:
+        return None
+    return {"resources": {"limits": {"memory": f"{memory}b"}}}
+
+
 def build_healthcheck(config):
     healthcheck = config.get("Healthcheck")
     if not isinstance(healthcheck, dict):
@@ -346,6 +355,7 @@ def generate(cname, createvolumes=False, context=None):
         "cap_drop": cattrs.get("HostConfig", {}).get("CapDrop", None),
         "cgroup_parent": cattrs.get("HostConfig", {}).get("CgroupParent", None),
         "container_name": cattrs.get("Name")[1:],
+        "deploy": build_deploy(cattrs.get("HostConfig", {})),
         "devices": [],
         "dns": cattrs.get("HostConfig", {}).get("Dns", None),
         "dns_search": cattrs.get("HostConfig", {}).get("DnsSearch", None),
