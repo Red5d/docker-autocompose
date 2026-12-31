@@ -196,6 +196,25 @@ class GenerateTests(unittest.TestCase):
             {"nofile": {"soft": 1024, "hard": 65535}, "core": {"soft": 0, "hard": 0}},
         )
 
+    def test_exports_restart_policy(self):
+        cases = [
+            ({"Name": "on-failure", "MaximumRetryCount": 5}, "on-failure:5"),
+            ({"Name": "on-failure", "MaximumRetryCount": 0}, "on-failure"),
+            ({"Name": "on-failure"}, "on-failure"),
+            ({"Name": "always", "MaximumRetryCount": 0}, "always"),
+            ({"Name": "unless-stopped", "MaximumRetryCount": 0}, "unless-stopped"),
+            ({"Name": "no", "MaximumRetryCount": 0}, None),
+        ]
+        for policy, expected in cases:
+            with self.subTest(policy=policy):
+                attrs = make_attrs({"bridge": {}}, RestartPolicy=policy)
+                fake_client = FakeDockerClient(attrs, networks=[])
+
+                with patch("src.autocompose.docker.from_env", return_value=fake_client):
+                    cfile, _, _ = autocompose.generate("svc")
+
+                self.assertEqual(cfile["svc"].get("restart"), expected)
+
     def test_default_network_still_uses_network_mode(self):
         attrs = make_attrs({"bridge": {}})
         fake_client = FakeDockerClient(attrs, networks=[("bridge", False)])

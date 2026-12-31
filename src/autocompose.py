@@ -97,6 +97,15 @@ def format_stop_timeout(value):
     return f"{int(value)}s"
 
 
+def format_restart_policy(policy):
+    # Compose takes the retry limit as a suffix: on-failure[:max-retries]
+    name = policy.get("Name")
+    max_retries = policy.get("MaximumRetryCount")
+    if name == "on-failure" and max_retries:
+        return f"{name}:{max_retries}"
+    return name
+
+
 def build_ulimits(ulimits):
     # docker inspect reports a list, compose wants a mapping by name.
     return {
@@ -377,7 +386,7 @@ def generate(cname, createvolumes=False, context=None):
             None,
         ),
         "privileged": cattrs.get("HostConfig", {}).get("Privileged", None),
-        "restart": cattrs.get("HostConfig", {}).get("RestartPolicy", {}).get("Name", None),
+        "restart": format_restart_policy(cattrs.get("HostConfig", {}).get("RestartPolicy", {})),
         "read_only": cattrs.get("HostConfig", {}).get("ReadonlyRootfs", None),
         "shm_size": cattrs.get("HostConfig", {}).get("ShmSize", None),
         "stdin_open": cattrs.get("Config", {}).get("OpenStdin", None),
