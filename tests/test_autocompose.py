@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import docker
 import yaml
 
 from src import autocompose
@@ -44,10 +45,26 @@ class FakeNetworks:
         return self._networks
 
 
+class FakeVolume:
+    def __init__(self, attrs):
+        self.attrs = attrs
+
+
+class FakeVolumes:
+    def __init__(self, volumes):
+        self._volumes = volumes
+
+    def get(self, name):
+        if name not in self._volumes:
+            raise docker.errors.NotFound(f"no such volume: {name}")
+        return FakeVolume(self._volumes[name])
+
+
 class FakeDockerClient:
-    def __init__(self, attrs, networks):
+    def __init__(self, attrs, networks, volumes=None):
         self.containers = FakeContainers(attrs)
         self.networks = FakeNetworks(networks)
+        self.volumes = FakeVolumes(volumes or {})
 
 
 def make_attrs(networks, healthcheck=None, mounts=None, **host_config):
@@ -456,6 +473,104 @@ class GenerateTests(unittest.TestCase):
         self.assertEqual(cfile["svc"]["volumes"], ["data:/data"])
         self.assertEqual(reused, {"data": {"external": True}})
         self.assertEqual(created, {"data": {}})
+
+    def test_createvolumes_exports_volume_driver_options(self):
+        attrs = make_attrs(
+            {"bridge": {}},
+            mounts=[{"Type": "volume", "Name": "cifs_mount", "Destination": "/data", "RW": True}],
+        )
+        options = {
+            "type": "cifs",
+            "device": "//server/share",
+            "o": "username=u,password=p,vers=3.0",
+        }
+        fake_client = FakeDockerClient(
+            attrs,
+            networks=[],
+            volumes={"cifs_mount": {"Driver": "local", "Options": options}},
+        )
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            _, _, reused = autocompose.generate("svc")
+            _, _, created = autocompose.generate("svc", createvolumes=True)
+
+        self.assertEqual(reused, {"cifs_mount": {"external": True}})
+        self.assertEqual(created, {"cifs_mount": {"driver_opts": options}})
+
+    def test_createvolumes_exports_non_local_driver(self):
+        attrs = make_attrs(
+            {"bridge": {}},
+            mounts=[{"Type": "volume", "Name": "nfs_mount", "Destination": "/data", "RW": True}],
+        )
+        fake_client = FakeDockerClient(
+            attrs,
+            networks=[],
+            volumes={"nfs_mount": {"Driver": "nfs", "Options": {"o": "addr=host"}}},
+        )
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            _, _, created = autocompose.generate("svc", createvolumes=True)
+
+        self.assertEqual(
+            created,
+            {"nfs_mount": {"driver": "nfs", "driver_opts": {"o": "addr=host"}}},
+        )
+
+    def test_createvolumes_omits_default_local_volume(self):
+        attrs = make_attrs(
+            {"bridge": {}},
+            mounts=[{"Type": "volume", "Name": "data", "Destination": "/data", "RW": True}],
+        )
+        fake_client = FakeDockerClient(
+            attrs,
+            networks=[],
+            volumes={"data": {"Driver": "local", "Options": None}},
+        )
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            _, _, created = autocompose.generate("svc", createvolumes=True)
+
+        self.assertEqual(created, {"data": {}})
+
+    def test_createvolumes_missing_volume_falls_back_to_empty(self):
+        attrs = make_attrs(
+            {"bridge": {}},
+            mounts=[{"Type": "volume", "Name": "gone", "Destination": "/data", "RW": True}],
+        )
+        fake_client = FakeDockerClient(attrs, networks=[])
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            _, _, created = autocompose.generate("svc", createvolumes=True)
+
+        self.assertEqual(created, {"gone": {}})
+
+    def test_createvolumes_output_renders_volume_options(self):
+        attrs = make_attrs(
+            {"bridge": {}},
+            mounts=[{"Type": "volume", "Name": "cifs_mount", "Destination": "/data", "RW": True}],
+        )
+        fake_client = FakeDockerClient(
+            attrs,
+            networks=[],
+            volumes={
+                "cifs_mount": {
+                    "Driver": "local",
+                    "Options": {"type": "cifs", "device": "//server/share"},
+                }
+            },
+        )
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            cfile, c_networks, c_volumes = autocompose.generate("svc", createvolumes=True)
+
+        args = SimpleNamespace(version=3, plain=False)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            autocompose.render(cfile, args, c_networks, c_volumes)
+
+        parsed = yaml.safe_load(out.getvalue())
+        self.assertEqual(parsed["volumes"]["cifs_mount"]["driver_opts"]["type"], "cifs")
+        self.assertEqual(parsed["volumes"]["cifs_mount"]["driver_opts"]["device"], "//server/share")
 
     def test_tmpfs_from_host_config(self):
         attrs = make_attrs(
