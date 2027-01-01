@@ -123,6 +123,31 @@ def build_deploy(host_config):
     return {"resources": {"limits": {"memory": f"{memory}b"}}}
 
 
+def build_volume_config(volume_attrs):
+    # docker volume inspect reports the volume's driver and its options;
+    # compose declares them as driver / driver_opts so a recreated volume
+    # keeps them (e.g. a local CIFS volume, issue #56).
+    values = {}
+
+    driver = volume_attrs.get("Driver")
+    if driver and driver != "local":
+        values["driver"] = driver
+
+    options = volume_attrs.get("Options")
+    if options:
+        values["driver_opts"] = dict(options)
+
+    return values
+
+
+def get_volume_config(client, name):
+    try:
+        attrs = client.volumes.get(name).attrs
+    except docker.errors.NotFound:
+        return {}
+    return build_volume_config(attrs)
+
+
 def build_healthcheck(config):
     healthcheck = config.get("Healthcheck")
     if not isinstance(healthcheck, dict):
@@ -450,7 +475,10 @@ def generate(cname, createvolumes=False, context=None):
                 mountpoints.append(mount["Name"] + ":" + destination)
                 # Reuse the existing volume, or with --createvolumes let compose
                 # create one. Either way it must be declared.
-                volumes[mount["Name"]] = {} if createvolumes else {"external": True}
+                if createvolumes:
+                    volumes[mount["Name"]] = get_volume_config(c, mount["Name"])
+                else:
+                    volumes[mount["Name"]] = {"external": True}
             elif mount["Type"] == "bind":
                 # Compose short syntax has no propagation option, so
                 # bind mounts with a non-default propagation mode need
