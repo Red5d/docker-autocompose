@@ -622,6 +622,59 @@ class GenerateTests(unittest.TestCase):
 
         self.assertNotIn("tmpfs", cfile["svc"])
 
+    def test_network_info_uses_compose_keys(self):
+        network = FakeNetwork("custom_net")
+        network.name = "custom_net"
+        network.attrs.update(
+            {
+                "Scope": "local",
+                "Driver": "bridge",
+                "EnableIPv6": True,
+                "IPAM": {
+                    "Driver": "default",
+                    "Config": [
+                        {
+                            "Subnet": "172.28.0.0/16",
+                            "IPRange": "172.28.5.0/24",
+                            "Gateway": "172.28.5.254",
+                            "AuxiliaryAddresses": {"router": "172.28.1.5"},
+                        },
+                        {"Subnet": "fd00::/64", "IPRange": "", "Gateway": "fd00::1"},
+                    ],
+                },
+            }
+        )
+        fake_client = FakeDockerClient(make_attrs({}), networks=[])
+        fake_client.networks.list = lambda: [network]
+        fake_client.networks.get = lambda _name: network
+
+        with patch("src.autocompose.docker.from_env", return_value=fake_client):
+            networks = autocompose.generate_network_info()
+
+        self.assertEqual(
+            networks,
+            {
+                "custom_net": {
+                    "name": "custom_net",
+                    "driver": "bridge",
+                    "enable_ipv6": True,
+                    "internal": False,
+                    "ipam": {
+                        "driver": "default",
+                        "config": [
+                            {
+                                "subnet": "172.28.0.0/16",
+                                "ip_range": "172.28.5.0/24",
+                                "gateway": "172.28.5.254",
+                                "aux_addresses": {"router": "172.28.1.5"},
+                            },
+                            {"subnet": "fd00::/64", "gateway": "fd00::1"},
+                        ],
+                    },
+                }
+            },
+        )
+
 
 class RenderTests(unittest.TestCase):
     def render_to_string(self, struct, version=3, plain=False):
