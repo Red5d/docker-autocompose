@@ -115,12 +115,19 @@ def build_ulimits(ulimits):
 
 
 def build_deploy(host_config):
-    # docker inspect reports bytes, and 0 when there is no limit. The
-    # deploy form is valid in both `docker compose` and version 3 files.
+    # docker inspect reports bytes and billionths of a CPU, and 0 when there
+    # is no limit. The deploy form is valid in both `docker compose` and
+    # version 3 files.
+    limits = {}
+    nano_cpus = host_config.get("NanoCpus")
+    if nano_cpus:
+        limits["cpus"] = f"{nano_cpus / 1e9:.9f}".rstrip("0").rstrip(".")
     memory = host_config.get("Memory")
-    if not memory:
+    if memory:
+        limits["memory"] = f"{memory}b"
+    if not limits:
         return None
-    return {"resources": {"limits": {"memory": f"{memory}b"}}}
+    return {"resources": {"limits": limits}}
 
 
 def build_volume_config(volume_attrs):

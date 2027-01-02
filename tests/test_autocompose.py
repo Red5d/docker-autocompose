@@ -247,6 +247,25 @@ class GenerateTests(unittest.TestCase):
 
                 self.assertEqual(cfile["svc"].get("deploy"), expected)
 
+    def test_exports_cpu_limit(self):
+        cases = [
+            ({"NanoCpus": 1500000000}, {"cpus": "1.5"}),
+            ({"NanoCpus": 10000000000}, {"cpus": "10"}),
+            ({"NanoCpus": 10000000}, {"cpus": "0.01"}),
+            ({"NanoCpus": 500000000, "Memory": 536870912}, {"cpus": "0.5", "memory": "536870912b"}),
+            ({"NanoCpus": 0, "Memory": 0}, None),
+        ]
+        for host_config, limits in cases:
+            with self.subTest(host_config=host_config):
+                attrs = make_attrs({"bridge": {}}, **host_config)
+                fake_client = FakeDockerClient(attrs, networks=[])
+
+                with patch("src.autocompose.docker.from_env", return_value=fake_client):
+                    cfile, _, _ = autocompose.generate("svc")
+
+                expected = {"resources": {"limits": limits}} if limits else None
+                self.assertEqual(cfile["svc"].get("deploy"), expected)
+
     def test_default_network_still_uses_network_mode(self):
         attrs = make_attrs({"bridge": {}})
         fake_client = FakeDockerClient(attrs, networks=[("bridge", False)])
