@@ -47,6 +47,14 @@ def represent_str(dumper, data):
 pyaml.add_representer(str, represent_str)
 IGNORE_VALUES = [None, "", [], "null", {}, "default", 0, ",", "no"]
 
+# docker network inspect names -> compose names. Compose rejects unknown keys.
+IPAM_CONFIG_KEYS = {
+    "Subnet": "subnet",
+    "IPRange": "ip_range",
+    "Gateway": "gateway",
+    "AuxiliaryAddresses": "aux_addresses",
+}
+
 
 def format_compose_duration(value):
     if isinstance(value, int):
@@ -234,14 +242,13 @@ def generate_network_info(context=None):
 
         values = {
             "name": network_attributes.get("Name"),
-            "scope": network_attributes.get("Scope", "local"),
             "driver": network_attributes.get("Driver", None),
             "enable_ipv6": network_attributes.get("EnableIPv6", False),
             "internal": network_attributes.get("Internal", False),
             "ipam": {
                 "driver": network_attributes.get("IPAM", {}).get("Driver", "default"),
                 "config": [
-                    {key.lower(): value for key, value in config.items()}
+                    {IPAM_CONFIG_KEYS[key]: value for key, value in config.items() if key in IPAM_CONFIG_KEYS and value}
                     for config in network_attributes.get("IPAM", {}).get("Config", []) or []
                 ],
             },
